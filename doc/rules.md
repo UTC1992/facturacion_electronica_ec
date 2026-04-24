@@ -4,6 +4,9 @@
 ## Buenas practicas a usar
 1. Principios SOLID
 
+## Patron 
+1. Aplica el patron DDD Domain Driver Design
+
 ## División y organización 
 1. División por módulos
   a) Organización en capas

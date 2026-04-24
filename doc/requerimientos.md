@@ -1,5 +1,5 @@
 ### Requerimientos funcionales
-1. Permitir ingresar datos del cliente para facturación
+1. Permitir ingresar datos del cliente para facturación en la pantalla de finalizar compra en WooCommerce añadir inputs para tipo de documento y identificación
 2. Mostrar 3 nuevas columnas
   * Recibido (estado con icono y tooltip)
   * Autorizado (estado con icono y tooltip)
@@ -15,6 +15,10 @@
   * sucursal 
   * punto de emisión
   * secuencial (opcional si existe se usa y si no se usa el numeró de orden añadiendo los ceros que falten para llegar al 9 dígitos)
+4. Guardar todos los datos necesarios en la tabla invoices para el envío al api de facturación
+  * la info esta en `./api_contract.md` en el path `/invoice/sign`
+  * esta información debe guardarse al crear el pedido (la información disponible) y debe tener un estado `Pendiente`
+  * al recibir la response del api de facturación se debe guardar en la tabla lo que trae la response se puede ver en `./api_contract.md` en el path `/invoice/sign`
 
 ### Requerimientos técnicos
 1. Conexión mediante api para envío de datos para la factura
