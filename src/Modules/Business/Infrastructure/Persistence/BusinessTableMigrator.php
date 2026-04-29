@@ -23,7 +23,11 @@ final class BusinessTableMigrator
             iconUrl VARCHAR(255) NOT NULL DEFAULT '',
             signature TEXT NOT NULL,
             secretKey TEXT NOT NULL,
-            environment VARCHAR(20) NOT NULL DEFAULT 'test',
+            environment VARCHAR(20) NOT NULL DEFAULT '',
+            apiBaseUrl VARCHAR(255) NOT NULL DEFAULT '',
+            taxTypeCode VARCHAR(10) NOT NULL DEFAULT '',
+            taxCatalogId BIGINT UNSIGNED NOT NULL DEFAULT 0,
+            taxPercentageCode VARCHAR(10) NOT NULL DEFAULT '',
             branch VARCHAR(10) NOT NULL DEFAULT '',
             emissionPoint VARCHAR(10) NOT NULL DEFAULT '',
             sequential VARCHAR(9) NULL,
@@ -44,7 +48,11 @@ final class BusinessTableMigrator
         $this->addColumnIfMissing($tableName, 'iconUrl', "VARCHAR(255) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'signature', 'TEXT NOT NULL');
         $this->addColumnIfMissing($tableName, 'secretKey', 'TEXT NOT NULL');
-        $this->addColumnIfMissing($tableName, 'environment', "VARCHAR(20) NOT NULL DEFAULT 'test'");
+        $this->addColumnIfMissing($tableName, 'environment', "VARCHAR(20) NOT NULL DEFAULT ''");
+        $this->addColumnIfMissing($tableName, 'apiBaseUrl', "VARCHAR(255) NOT NULL DEFAULT ''");
+        $this->addColumnIfMissing($tableName, 'taxTypeCode', "VARCHAR(10) NOT NULL DEFAULT ''");
+        $this->addColumnIfMissing($tableName, 'taxCatalogId', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
+        $this->addColumnIfMissing($tableName, 'taxPercentageCode', "VARCHAR(10) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'branch', "VARCHAR(10) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'emissionPoint', "VARCHAR(10) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'sequential', 'VARCHAR(9) NULL');

@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace FacturacionEc\Shared\Infrastructure\WordPress\Activation;
 
 use FacturacionEc\Modules\Business\Infrastructure\Persistence\BusinessTableMigrator;
+use FacturacionEc\Modules\Business\Infrastructure\Persistence\TaxCatalogTableMigrator;
+use FacturacionEc\Modules\Invoices\Infrastructure\Persistence\InvoiceAttemptsTableMigrator;
+use FacturacionEc\Modules\Invoices\Infrastructure\Persistence\InvoicesTableMigrator;
 
 final class ActivatePlugin
 {
@@ -13,7 +16,10 @@ final class ActivatePlugin
 
     public function run(): void
     {
+        (new TaxCatalogTableMigrator())->migrate();
         (new BusinessTableMigrator())->migrate();
+        (new InvoicesTableMigrator())->migrate();
+        (new InvoiceAttemptsTableMigrator())->migrate();
         update_option(self::DB_VERSION_OPTION, self::DB_VERSION);
     }
 }

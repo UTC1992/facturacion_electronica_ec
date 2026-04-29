@@ -7,6 +7,7 @@ namespace FacturacionEc\Modules\Business\Infrastructure\WordPress\Admin;
 use FacturacionEc\Modules\Business\App\BusinessService;
 use FacturacionEc\Modules\Business\App\ValidationException;
 use FacturacionEc\Modules\Business\Domain\BusinessData;
+use FacturacionEc\Modules\Business\Infrastructure\Persistence\WpdbTaxCatalogRepository;
 use Throwable;
 
 final class BusinessSettingsPage
@@ -16,10 +17,12 @@ final class BusinessSettingsPage
     private const NONCE_ACTION = 'facturacionEcBusinessSettingsNonce';
 
     private BusinessService $businessService;
+    private WpdbTaxCatalogRepository $taxCatalogRepository;
 
-    public function __construct(BusinessService $businessService)
+    public function __construct(BusinessService $businessService, WpdbTaxCatalogRepository $taxCatalogRepository)
     {
         $this->businessService = $businessService;
+        $this->taxCatalogRepository = $taxCatalogRepository;
     }
 
     public function register(): void
@@ -81,9 +84,12 @@ final class BusinessSettingsPage
                     <?php $this->renderInput('businessName', 'Razon social', $business->businessName ?? ''); ?>
                     <?php $this->renderInput('ruc', 'RUC', $business->ruc ?? ''); ?>
                     <?php $this->renderLogoUpload($business->iconUrl ?? ''); ?>
-                    <?php $this->renderEnvironmentSelect($business->environment ?? 'test'); ?>
-                    <?php $this->renderInput('branch', 'Sucursal', $business->branch ?? '', 'text', '3 digitos.'); ?>
-                    <?php $this->renderInput('emissionPoint', 'Punto de emision', $business->emissionPoint ?? '', 'text', '3 digitos.'); ?>
+                    <?php $this->renderInput('apiBaseUrl', 'API Base URL', $business->apiBaseUrl ?? '', 'url', 'Ej: https://tu-servicio.com', ['required' => 'required']); ?>
+                    <?php $this->renderEnvironmentSelect($business->environment ?? ''); ?>
+                    <?php $this->renderTaxTypeSelect($business->taxTypeCode ?? ''); ?>
+                    <?php $this->renderTaxPercentageSelect($business->taxCatalogId ?? 0); ?>
+                    <?php $this->renderInput('branch', 'Sucursal', $this->formatThreeDigits($business->branch ?? ''), 'text', '3 digitos.', ['maxlength' => '3', 'pattern' => '[0-9]{3}', 'inputmode' => 'numeric']); ?>
+                    <?php $this->renderInput('emissionPoint', 'Punto de emision', $this->formatThreeDigits($business->emissionPoint ?? ''), 'text', '3 digitos.', ['maxlength' => '3', 'pattern' => '[0-9]{3}', 'inputmode' => 'numeric']); ?>
                     <?php $this->renderInput('sequential', 'Secuencial', $business->sequential ?? '', 'text', 'Opcional, de 1 a 9 digitos.'); ?>
                 </table>
 
@@ -130,6 +136,9 @@ final class BusinessSettingsPage
 
         $iconUrl = $this->resolveLogoFilePath();
 
+        $branch = $this->formatThreeDigits((string) ($_POST['branch'] ?? ''));
+        $emissionPoint = $this->formatThreeDigits((string) ($_POST['emissionPoint'] ?? ''));
+
         return new BusinessData(
             isset($_POST['id']) ? (int) $_POST['id'] : null,
             sanitize_text_field((string) ($_POST['tradeName'] ?? '')),
@@ -138,9 +147,12 @@ final class BusinessSettingsPage
             $iconUrl,
             $currentBusiness->signature ?? '',
             $currentBusiness->secretKey ?? '',
-            sanitize_text_field((string) ($_POST['environment'] ?? 'test')),
-            sanitize_text_field((string) ($_POST['branch'] ?? '')),
-            sanitize_text_field((string) ($_POST['emissionPoint'] ?? '')),
+            sanitize_text_field((string) ($_POST['environment'] ?? '')),
+            esc_url_raw((string) ($_POST['apiBaseUrl'] ?? '')),
+            sanitize_text_field((string) ($_POST['taxTypeCode'] ?? '')),
+            isset($_POST['taxCatalogId']) ? (int) $_POST['taxCatalogId'] : 0,
+            $branch,
+            $emissionPoint,
             $sequential
         );
     }
@@ -181,8 +193,14 @@ final class BusinessSettingsPage
         string $label,
         string $value,
         string $type = 'text',
-        string $description = ''
+        string $description = '',
+        array $attributes = []
     ): void {
+        $attributesHtml = '';
+        foreach ($attributes as $attributeName => $attributeValue) {
+            $attributesHtml .= ' ' . esc_attr((string) $attributeName) . '="' . esc_attr((string) $attributeValue) . '"';
+        }
+
         ?>
         <tr>
             <th scope="row"><label for="<?php echo esc_attr($name); ?>"><?php echo esc_html($label); ?></label></th>
@@ -193,6 +211,7 @@ final class BusinessSettingsPage
                     id="<?php echo esc_attr($name); ?>"
                     name="<?php echo esc_attr($name); ?>"
                     value="<?php echo esc_attr($value); ?>"
+                    <?php echo wp_kses_post($attributesHtml); ?>
                 >
                 <?php if ($description !== '') : ?>
                     <p class="description"><?php echo esc_html($description); ?></p>
@@ -208,9 +227,46 @@ final class BusinessSettingsPage
         <tr>
             <th scope="row"><label for="environment">Ambiente</label></th>
             <td>
-                <select id="environment" name="environment">
-                    <option value="test" <?php selected($value, 'test'); ?>>Pruebas</option>
-                    <option value="production" <?php selected($value, 'production'); ?>>Produccion</option>
+                <select id="environment" name="environment" required>
+                    <option value="">Selecciona ambiente</option>
+                    <option value="1" <?php selected($value, '1'); ?>>Pruebas / Desarrollo</option>
+                    <option value="2" <?php selected($value, '2'); ?>>Produccion</option>
+                </select>
+            </td>
+        </tr>
+        <?php
+    }
+
+    private function renderTaxTypeSelect(string $value): void
+    {
+        ?>
+        <tr>
+            <th scope="row"><label for="taxTypeCode">Tipo de impuesto</label></th>
+            <td>
+                <select id="taxTypeCode" name="taxTypeCode" required>
+                    <option value="">Selecciona tipo de impuesto</option>
+                    <option value="2" <?php selected($value, '2'); ?>>IVA</option>
+                </select>
+            </td>
+        </tr>
+        <?php
+    }
+
+    private function renderTaxPercentageSelect(int $value): void
+    {
+        $catalog = $this->taxCatalogRepository->all();
+
+        ?>
+        <tr>
+            <th scope="row"><label for="taxCatalogId">Porcentaje de impuesto</label></th>
+            <td>
+                <select id="taxCatalogId" name="taxCatalogId" required>
+                    <option value="">Selecciona porcentaje</option>
+                    <?php foreach ($catalog as $item) : ?>
+                        <option value="<?php echo esc_attr((string) $item['id']); ?>" <?php selected($value, $item['id']); ?>>
+                            <?php echo esc_html($item['label']); ?>
+                        </option>
+                    <?php endforeach; ?>
                 </select>
             </td>
         </tr>
@@ -282,5 +338,19 @@ final class BusinessSettingsPage
         }
 
         return trailingslashit($baseUrl) . $targetName;
+    }
+
+    private function formatThreeDigits(string $value): string
+    {
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+        if ($digits === '') {
+            return '';
+        }
+
+        if (strlen($digits) > 3) {
+            return $digits;
+        }
+
+        return str_pad($digits, 3, '0', STR_PAD_LEFT);
     }
 }

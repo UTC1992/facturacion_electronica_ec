@@ -27,6 +27,9 @@ final class WpdbBusinessRepository implements BusinessRepository
                 '%s',
                 '%s',
                 '%s',
+                '%d',
+                '%s',
+                '%s',
             ]
         );
 
@@ -42,7 +45,7 @@ final class WpdbBusinessRepository implements BusinessRepository
         global $wpdb;
 
         $row = $wpdb->get_row(
-            "SELECT id, tradeName, businessName, ruc, iconUrl, signature, secretKey, environment, branch, emissionPoint, sequential
+            "SELECT id, tradeName, businessName, ruc, iconUrl, signature, secretKey, environment, apiBaseUrl, taxTypeCode, taxCatalogId, branch, emissionPoint, sequential
             FROM {$this->tableName()}
             ORDER BY id DESC
             LIMIT 1",
@@ -75,6 +78,9 @@ final class WpdbBusinessRepository implements BusinessRepository
                 '%s',
                 '%s',
                 '%s',
+                '%d',
+                '%s',
+                '%s',
             ],
             ['%d']
         );
@@ -95,6 +101,9 @@ final class WpdbBusinessRepository implements BusinessRepository
             'signature' => $businessData->signature,
             'secretKey' => $businessData->secretKey,
             'environment' => $businessData->environment,
+            'apiBaseUrl' => $businessData->apiBaseUrl,
+            'taxTypeCode' => $businessData->taxTypeCode,
+            'taxCatalogId' => $businessData->taxCatalogId,
             'branch' => $businessData->branch,
             'emissionPoint' => $businessData->emissionPoint,
             'sequential' => $businessData->sequential,
@@ -119,7 +128,10 @@ final class WpdbBusinessRepository implements BusinessRepository
             (string) ($row['iconUrl'] ?? ''),
             (string) ($row['signature'] ?? ''),
             (string) ($row['secretKey'] ?? ''),
-            (string) ($row['environment'] ?? 'test'),
+            (string) ($row['environment'] ?? ''),
+            (string) ($row['apiBaseUrl'] ?? ''),
+            (string) ($row['taxTypeCode'] ?? ''),
+            isset($row['taxCatalogId']) ? (int) $row['taxCatalogId'] : 0,
             (string) ($row['branch'] ?? ''),
             (string) ($row['emissionPoint'] ?? ''),
             $sequential !== null ? (string) $sequential : null

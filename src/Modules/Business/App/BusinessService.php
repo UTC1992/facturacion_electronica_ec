@@ -57,9 +57,12 @@ final class BusinessService
             trim($businessData->iconUrl),
             trim($businessData->signature),
             trim($businessData->secretKey),
-            strtolower(trim($businessData->environment)),
-            trim($businessData->branch),
-            trim($businessData->emissionPoint),
+            trim($businessData->environment),
+            trim($businessData->apiBaseUrl),
+            trim($businessData->taxTypeCode),
+            $businessData->taxCatalogId,
+            $this->normalizeThreeDigitCode($businessData->branch),
+            $this->normalizeThreeDigitCode($businessData->emissionPoint),
             $businessData->sequential !== null ? trim($businessData->sequential) : null
         );
     }
@@ -80,8 +83,20 @@ final class BusinessService
             $errors['ruc'] = 'RUC must contain exactly 13 digits.';
         }
 
-        if (!in_array($businessData->environment, ['test', 'production'], true)) {
-            $errors['environment'] = 'Environment must be test or production.';
+        if (!in_array($businessData->environment, ['1', '2'], true)) {
+            $errors['environment'] = 'Environment is required and must be 1 (pruebas) or 2 (produccion).';
+        }
+
+        if ($businessData->apiBaseUrl === '' || filter_var($businessData->apiBaseUrl, FILTER_VALIDATE_URL) === false) {
+            $errors['apiBaseUrl'] = 'API Base URL is required and must be a valid URL.';
+        }
+
+        if (!in_array($businessData->taxTypeCode, ['2'], true)) {
+            $errors['taxTypeCode'] = 'Tax type is required and must be IVA (2).';
+        }
+
+        if ($businessData->taxCatalogId <= 0) {
+            $errors['taxCatalogId'] = 'Tax percentage is required.';
         }
 
         if (!preg_match('/^\d{3}$/', $businessData->branch)) {
@@ -99,5 +114,19 @@ final class BusinessService
         if ($errors !== []) {
             throw new ValidationException($errors);
         }
+    }
+
+    private function normalizeThreeDigitCode(string $value): string
+    {
+        $digits = preg_replace('/\D+/', '', trim($value)) ?? '';
+        if ($digits === '') {
+            return '';
+        }
+
+        if (strlen($digits) > 3) {
+            return $digits;
+        }
+
+        return str_pad($digits, 3, '0', STR_PAD_LEFT);
     }
 }

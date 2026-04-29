@@ -14,6 +14,9 @@ final class BusinessData
     public string $signature;
     public string $secretKey;
     public string $environment;
+    public string $apiBaseUrl;
+    public string $taxTypeCode;
+    public int $taxCatalogId;
     public string $branch;
     public string $emissionPoint;
     public ?string $sequential;
@@ -27,6 +30,9 @@ final class BusinessData
         string $signature,
         string $secretKey,
         string $environment,
+        string $apiBaseUrl,
+        string $taxTypeCode,
+        int $taxCatalogId,
         string $branch,
         string $emissionPoint,
         ?string $sequential
@@ -39,6 +45,9 @@ final class BusinessData
         $this->signature = $signature;
         $this->secretKey = $secretKey;
         $this->environment = $environment;
+        $this->apiBaseUrl = $apiBaseUrl;
+        $this->taxTypeCode = $taxTypeCode;
+        $this->taxCatalogId = $taxCatalogId;
         $this->branch = $branch;
         $this->emissionPoint = $emissionPoint;
         $this->sequential = $sequential;
