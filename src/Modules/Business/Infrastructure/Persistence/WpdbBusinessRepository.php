@@ -30,6 +30,9 @@ final class WpdbBusinessRepository implements BusinessRepository
                 '%d',
                 '%s',
                 '%s',
+                '%s',
+                '%s',
+                '%s',
             ]
         );
 
@@ -45,7 +48,7 @@ final class WpdbBusinessRepository implements BusinessRepository
         global $wpdb;
 
         $row = $wpdb->get_row(
-            "SELECT id, tradeName, businessName, ruc, iconUrl, signature, secretKey, environment, apiBaseUrl, taxTypeCode, taxCatalogId, branch, emissionPoint, sequential
+            "SELECT id, tradeName, businessName, businessAddress, ruc, iconUrl, signature, secretKey, environment, apiBaseUrl, taxTypeCode, taxCatalogId, paymentMethodCode, branch, emissionPoint, sequential, obligatedAccounting
             FROM {$this->tableName()}
             ORDER BY id DESC
             LIMIT 1",
@@ -81,6 +84,9 @@ final class WpdbBusinessRepository implements BusinessRepository
                 '%d',
                 '%s',
                 '%s',
+                '%s',
+                '%s',
+                '%s',
             ],
             ['%d']
         );
@@ -96,6 +102,7 @@ final class WpdbBusinessRepository implements BusinessRepository
         return [
             'tradeName' => $businessData->tradeName,
             'businessName' => $businessData->businessName,
+            'businessAddress' => $businessData->businessAddress,
             'ruc' => $businessData->ruc,
             'iconUrl' => $businessData->iconUrl,
             'signature' => $businessData->signature,
@@ -104,9 +111,11 @@ final class WpdbBusinessRepository implements BusinessRepository
             'apiBaseUrl' => $businessData->apiBaseUrl,
             'taxTypeCode' => $businessData->taxTypeCode,
             'taxCatalogId' => $businessData->taxCatalogId,
-            'branch' => $businessData->branch,
-            'emissionPoint' => $businessData->emissionPoint,
+            'paymentMethodCode' => $businessData->paymentMethodCode,
+            'branch' => $this->normalizeThreeDigits($businessData->branch),
+            'emissionPoint' => $this->normalizeThreeDigits($businessData->emissionPoint),
             'sequential' => $businessData->sequential,
+            'obligatedAccounting' => $businessData->obligatedAccounting,
         ];
     }
 
@@ -124,6 +133,7 @@ final class WpdbBusinessRepository implements BusinessRepository
             isset($row['id']) ? (int) $row['id'] : null,
             (string) ($row['tradeName'] ?? ''),
             (string) ($row['businessName'] ?? ''),
+            (string) ($row['businessAddress'] ?? ''),
             (string) ($row['ruc'] ?? ''),
             (string) ($row['iconUrl'] ?? ''),
             (string) ($row['signature'] ?? ''),
@@ -132,9 +142,11 @@ final class WpdbBusinessRepository implements BusinessRepository
             (string) ($row['apiBaseUrl'] ?? ''),
             (string) ($row['taxTypeCode'] ?? ''),
             isset($row['taxCatalogId']) ? (int) $row['taxCatalogId'] : 0,
+            (string) ($row['paymentMethodCode'] ?? '01'),
             (string) ($row['branch'] ?? ''),
             (string) ($row['emissionPoint'] ?? ''),
-            $sequential !== null ? (string) $sequential : null
+            $sequential !== null ? (string) $sequential : null,
+            (string) ($row['obligatedAccounting'] ?? 'NO')
         );
     }
 
@@ -143,5 +155,19 @@ final class WpdbBusinessRepository implements BusinessRepository
         global $wpdb;
 
         return $wpdb->prefix . 'facturacionEcBusiness';
+    }
+
+    private function normalizeThreeDigits(string $value): string
+    {
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+        if ($digits === '') {
+            return '';
+        }
+
+        if (strlen($digits) > 3) {
+            $digits = substr($digits, -3);
+        }
+
+        return str_pad($digits, 3, '0', STR_PAD_LEFT);
     }
 }

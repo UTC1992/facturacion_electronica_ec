@@ -53,6 +53,7 @@ final class BusinessService
             $businessData->id,
             trim($businessData->tradeName),
             trim($businessData->businessName),
+            trim($businessData->businessAddress),
             preg_replace('/\D+/', '', $businessData->ruc) ?? '',
             trim($businessData->iconUrl),
             trim($businessData->signature),
@@ -61,9 +62,11 @@ final class BusinessService
             trim($businessData->apiBaseUrl),
             trim($businessData->taxTypeCode),
             $businessData->taxCatalogId,
+            trim($businessData->paymentMethodCode),
             $this->normalizeThreeDigitCode($businessData->branch),
             $this->normalizeThreeDigitCode($businessData->emissionPoint),
-            $businessData->sequential !== null ? trim($businessData->sequential) : null
+            $businessData->sequential !== null ? trim($businessData->sequential) : null,
+            $this->normalizeObligatedAccounting($businessData->obligatedAccounting)
         );
     }
 
@@ -77,6 +80,10 @@ final class BusinessService
 
         if ($businessData->businessName === '') {
             $errors['businessName'] = 'Business name is required.';
+        }
+
+        if ($businessData->businessAddress === '') {
+            $errors['businessAddress'] = 'Business address is required.';
         }
 
         if (!preg_match('/^\d{13}$/', $businessData->ruc)) {
@@ -97,6 +104,10 @@ final class BusinessService
 
         if ($businessData->taxCatalogId <= 0) {
             $errors['taxCatalogId'] = 'Tax percentage is required.';
+        }
+
+        if ($businessData->paymentMethodCode === '') {
+            $errors['paymentMethodCode'] = 'Payment method code is required.';
         }
 
         if (!preg_match('/^\d{3}$/', $businessData->branch)) {
@@ -128,5 +139,10 @@ final class BusinessService
         }
 
         return str_pad($digits, 3, '0', STR_PAD_LEFT);
+    }
+
+    private function normalizeObligatedAccounting(string $value): string
+    {
+        return strtoupper(trim($value)) === 'SI' ? 'SI' : 'NO';
     }
 }

@@ -7,6 +7,7 @@ namespace FacturacionEc\Modules\Business\Infrastructure\WordPress\Admin;
 use FacturacionEc\Modules\Business\App\BusinessService;
 use FacturacionEc\Modules\Business\App\ValidationException;
 use FacturacionEc\Modules\Business\Domain\BusinessData;
+use FacturacionEc\Modules\Business\Infrastructure\Persistence\WpdbPaymentMethodCatalogRepository;
 use FacturacionEc\Modules\Business\Infrastructure\Persistence\WpdbTaxCatalogRepository;
 use Throwable;
 
@@ -18,11 +19,17 @@ final class BusinessSettingsPage
 
     private BusinessService $businessService;
     private WpdbTaxCatalogRepository $taxCatalogRepository;
+    private WpdbPaymentMethodCatalogRepository $paymentMethodCatalogRepository;
 
-    public function __construct(BusinessService $businessService, WpdbTaxCatalogRepository $taxCatalogRepository)
+    public function __construct(
+        BusinessService $businessService,
+        WpdbTaxCatalogRepository $taxCatalogRepository,
+        WpdbPaymentMethodCatalogRepository $paymentMethodCatalogRepository
+    )
     {
         $this->businessService = $businessService;
         $this->taxCatalogRepository = $taxCatalogRepository;
+        $this->paymentMethodCatalogRepository = $paymentMethodCatalogRepository;
     }
 
     public function register(): void
@@ -82,15 +89,18 @@ final class BusinessSettingsPage
                 <table class="form-table" role="presentation">
                     <?php $this->renderInput('tradeName', 'Nombre del comercio', $business->tradeName ?? ''); ?>
                     <?php $this->renderInput('businessName', 'Razon social', $business->businessName ?? ''); ?>
+                    <?php $this->renderInput('businessAddress', 'Direccion del negocio', $business->businessAddress ?? ''); ?>
                     <?php $this->renderInput('ruc', 'RUC', $business->ruc ?? ''); ?>
                     <?php $this->renderLogoUpload($business->iconUrl ?? ''); ?>
                     <?php $this->renderInput('apiBaseUrl', 'API Base URL', $business->apiBaseUrl ?? '', 'url', 'Ej: https://tu-servicio.com', ['required' => 'required']); ?>
                     <?php $this->renderEnvironmentSelect($business->environment ?? ''); ?>
                     <?php $this->renderTaxTypeSelect($business->taxTypeCode ?? ''); ?>
                     <?php $this->renderTaxPercentageSelect($business->taxCatalogId ?? 0); ?>
+                    <?php $this->renderPaymentMethodCodeSelect($business->paymentMethodCode ?? '01'); ?>
                     <?php $this->renderInput('branch', 'Sucursal', $this->formatThreeDigits($business->branch ?? ''), 'text', '3 digitos.', ['maxlength' => '3', 'pattern' => '[0-9]{3}', 'inputmode' => 'numeric']); ?>
                     <?php $this->renderInput('emissionPoint', 'Punto de emision', $this->formatThreeDigits($business->emissionPoint ?? ''), 'text', '3 digitos.', ['maxlength' => '3', 'pattern' => '[0-9]{3}', 'inputmode' => 'numeric']); ?>
                     <?php $this->renderInput('sequential', 'Secuencial', $business->sequential ?? '', 'text', 'Opcional, de 1 a 9 digitos.'); ?>
+                    <?php $this->renderCheckbox('obligatedAccounting', 'Obligado a llevar contabilidad', ($business->obligatedAccounting ?? 'NO') === 'SI'); ?>
                 </table>
 
                 <?php submit_button('Guardar configuracion'); ?>
@@ -138,11 +148,13 @@ final class BusinessSettingsPage
 
         $branch = $this->formatThreeDigits((string) ($_POST['branch'] ?? ''));
         $emissionPoint = $this->formatThreeDigits((string) ($_POST['emissionPoint'] ?? ''));
+        $obligatedAccounting = isset($_POST['obligatedAccounting']) ? 'SI' : 'NO';
 
         return new BusinessData(
             isset($_POST['id']) ? (int) $_POST['id'] : null,
             sanitize_text_field((string) ($_POST['tradeName'] ?? '')),
             sanitize_text_field((string) ($_POST['businessName'] ?? '')),
+            sanitize_text_field((string) ($_POST['businessAddress'] ?? '')),
             sanitize_text_field((string) ($_POST['ruc'] ?? '')),
             $iconUrl,
             $currentBusiness->signature ?? '',
@@ -151,9 +163,11 @@ final class BusinessSettingsPage
             esc_url_raw((string) ($_POST['apiBaseUrl'] ?? '')),
             sanitize_text_field((string) ($_POST['taxTypeCode'] ?? '')),
             isset($_POST['taxCatalogId']) ? (int) $_POST['taxCatalogId'] : 0,
+            sanitize_text_field((string) ($_POST['paymentMethodCode'] ?? '01')),
             $branch,
             $emissionPoint,
-            $sequential
+            $sequential,
+            $obligatedAccounting
         );
     }
 
@@ -237,6 +251,30 @@ final class BusinessSettingsPage
         <?php
     }
 
+    private function renderCheckbox(string $name, string $label, bool $isChecked, string $description = ''): void
+    {
+        ?>
+        <tr>
+            <th scope="row"><?php echo esc_html($label); ?></th>
+            <td>
+                <label for="<?php echo esc_attr($name); ?>">
+                    <input
+                        type="checkbox"
+                        id="<?php echo esc_attr($name); ?>"
+                        name="<?php echo esc_attr($name); ?>"
+                        value="1"
+                        <?php checked($isChecked); ?>
+                    >
+                    <?php echo esc_html($label); ?>
+                </label>
+                <?php if ($description !== '') : ?>
+                    <p class="description"><?php echo esc_html($description); ?></p>
+                <?php endif; ?>
+            </td>
+        </tr>
+        <?php
+    }
+
     private function renderTaxTypeSelect(string $value): void
     {
         ?>
@@ -265,6 +303,27 @@ final class BusinessSettingsPage
                     <?php foreach ($catalog as $item) : ?>
                         <option value="<?php echo esc_attr((string) $item['id']); ?>" <?php selected($value, $item['id']); ?>>
                             <?php echo esc_html($item['label']); ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </td>
+        </tr>
+        <?php
+    }
+
+    private function renderPaymentMethodCodeSelect(string $value): void
+    {
+        $catalog = $this->paymentMethodCatalogRepository->all();
+
+        ?>
+        <tr>
+            <th scope="row"><label for="paymentMethodCode">Metodo de pago SRI</label></th>
+            <td>
+                <select id="paymentMethodCode" name="paymentMethodCode" required>
+                    <option value="">Selecciona metodo de pago</option>
+                    <?php foreach ($catalog as $item) : ?>
+                        <option value="<?php echo esc_attr((string) $item['code']); ?>" <?php selected($value, (string) $item['code']); ?>>
+                            <?php echo esc_html((string) $item['code'] . ' - ' . (string) $item['label']); ?>
                         </option>
                     <?php endforeach; ?>
                 </select>

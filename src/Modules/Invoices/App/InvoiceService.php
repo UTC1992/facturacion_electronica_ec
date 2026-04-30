@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace FacturacionEc\Modules\Invoices\App;
 
+use FacturacionEc\Modules\Business\Domain\BusinessData;
 use FacturacionEc\Modules\Business\Domain\BusinessRepository;
 use FacturacionEc\Modules\Business\Infrastructure\Persistence\WpdbTaxCatalogRepository;
 use FacturacionEc\Modules\Invoices\Domain\InvoiceAttemptRepository;
 use FacturacionEc\Modules\Invoices\Domain\InvoiceRepository;
+use RuntimeException;
 use WC_Order;
 
 final class InvoiceService
@@ -38,9 +40,11 @@ final class InvoiceService
             return 0;
         }
 
+        $sequential = $this->resolveSequentialForInvoice($order, $invoiceId);
+
         $this->invoiceRepository->updateRequestData(
             $invoiceId,
-            $this->buildDocumentInfo($order),
+            $this->buildDocumentInfo($order, $sequential),
             $this->buildCustomer($order),
             $this->buildPayment($order),
             $this->buildAdditionalInfo($order),
@@ -58,7 +62,7 @@ final class InvoiceService
     }
 
     /**
-     * @return array{ok:bool,message:string}
+     * @return array{ok:bool,message:string,debug?:array<string,mixed>}
      */
     public function registerManualSriSendAttemptDetailed(WC_Order $order): array
     {
@@ -69,13 +73,17 @@ final class InvoiceService
         }
 
         // Actualiza base en invoices con informacion vigente antes del envio.
+        $details = $this->buildDetails($order);
+        $totalsWithTax = $this->buildTotalsWithTax($order);
+        $sequential = $this->resolveSequentialForInvoice($order, $invoiceId);
+
         $this->invoiceRepository->updateRequestData(
             $invoiceId,
-            $this->buildDocumentInfo($order),
+            $this->buildDocumentInfo($order, $sequential),
             $this->buildCustomer($order),
             $this->buildPayment($order),
             $this->buildAdditionalInfo($order),
-            $this->buildTotalsWithTax($order)
+            $totalsWithTax
         );
 
         $storedRequest = $this->invoiceRepository->getRequestDataByInvoiceId($invoiceId);
@@ -87,15 +95,26 @@ final class InvoiceService
             'documentInfo' => $storedRequest['documentInfo'],
             'customer' => $storedRequest['customer'],
             'payment' => $storedRequest['payment'],
-            'details' => $this->buildDetails($order),
+            'details' => $details,
             'additionalInfo' => $storedRequest['additionalInfo'],
-            'totalsWithTax' => $storedRequest['totalsWithTax'],
+            'totalsWithTax' => $totalsWithTax,
         ];
+
+        $debug = null;
+        if ($this->isDebugEnabled()) {
+            $debug = [
+                'endpoint' => $this->resolveApiEndpoint(),
+                'payload' => $payload,
+            ];
+        }
 
         $attemptId = $this->invoiceAttemptRepository->createStarted($invoiceId, $orderId, 'manual_button', $payload);
         $this->invoiceRepository->updateStatus($invoiceId, 'enviando', true);
 
         $response = $this->sendInvoiceToSri($payload);
+        if ($debug !== null) {
+            $debug['apiResponse'] = $response;
+        }
         if ($response['ok']) {
             $result = $response['result'];
             $this->invoiceRepository->updateResponse(
@@ -112,6 +131,10 @@ final class InvoiceService
                 null,
                 null
             );
+
+            if (($result['isAuthorized'] ?? null) === true) {
+                $this->advanceBusinessSequentialAfterAuthorization($invoiceId);
+            }
 
             $nextStatus = $this->resolveStatusFromResult($result['isReceived'], $result['isAuthorized']);
             $updated = $this->invoiceRepository->updateStatus($invoiceId, $nextStatus, false);
@@ -134,10 +157,20 @@ final class InvoiceService
             }
 
             if (!$updated) {
-                return ['ok' => false, 'message' => 'No se pudo actualizar el estado final en invoices.'];
+                $errorResult = ['ok' => false, 'message' => 'No se pudo actualizar el estado final en invoices.'];
+                if ($debug !== null) {
+                    $errorResult['debug'] = $debug;
+                }
+
+                return $errorResult;
             }
 
-            return ['ok' => true, 'message' => 'Envio al SRI ejecutado correctamente.'];
+            $successResult = ['ok' => true, 'message' => 'Envio al SRI ejecutado correctamente.'];
+            if ($debug !== null) {
+                $successResult['debug'] = $debug;
+            }
+
+            return $successResult;
         }
 
         $error = $response['error'];
@@ -172,13 +205,18 @@ final class InvoiceService
             );
         }
 
-        return ['ok' => false, 'message' => (string) ($error['detail'] ?? 'Error al enviar al SRI.')];
+        $failedResult = ['ok' => false, 'message' => (string) ($error['detail'] ?? 'Error al enviar al SRI.')];
+        if ($debug !== null) {
+            $failedResult['debug'] = $debug;
+        }
+
+        return $failedResult;
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function buildDocumentInfo(WC_Order $order): array
+    private function buildDocumentInfo(WC_Order $order, string $sequential): array
     {
         $business = $this->businessRepository->read();
 
@@ -186,7 +224,7 @@ final class InvoiceService
             'accessKey' => '',
             'businessName' => $business?->businessName ?? '',
             'commercialName' => $business?->tradeName ?? '',
-            'businessAddress' => '',
+            'businessAddress' => $business?->businessAddress ?? '',
             'dayEmission' => $order->get_date_created() ? $order->get_date_created()->date('d') : '',
             'monthEmission' => $order->get_date_created() ? $order->get_date_created()->date('m') : '',
             'yearEmission' => $order->get_date_created() ? $order->get_date_created()->date('Y') : '',
@@ -194,13 +232,11 @@ final class InvoiceService
             'rucBusiness' => $business?->ruc ?? '',
             'environment' => $business?->environment ?? '',
             'typeEmission' => '1',
-            'establishment' => $business?->branch ?? '',
+            'establishment' => $this->normalizeThreeDigits((string) ($business?->branch ?? '')),
             'establishmentAddress' => '',
-            'emissionPoint' => $business?->emissionPoint ?? '',
-            'sequential' => $business?->sequential !== null && $business->sequential !== ''
-                ? str_pad((string) $business->sequential, 9, '0', STR_PAD_LEFT)
-                : str_pad((string) $order->get_id(), 9, '0', STR_PAD_LEFT),
-            'obligatedAccounting' => '',
+            'emissionPoint' => $this->normalizeThreeDigits((string) ($business?->emissionPoint ?? '')),
+            'sequential' => $sequential,
+            'obligatedAccounting' => strtoupper((string) ($business?->obligatedAccounting ?? 'NO')) === 'SI' ? 'SI' : 'NO',
         ];
     }
 
@@ -222,13 +258,16 @@ final class InvoiceService
      */
     private function buildPayment(WC_Order $order): array
     {
+        $business = $this->businessRepository->read();
+        $paymentMethodCode = trim((string) ($business?->paymentMethodCode ?? ''));
+
         return [
             'totalWithoutTaxes' => wc_format_decimal((float) $order->get_subtotal(), 2),
             'totalDiscount' => wc_format_decimal((float) $order->get_discount_total(), 2),
             'gratuity' => wc_format_decimal(0, 2),
             'totalAmount' => wc_format_decimal((float) $order->get_total(), 2),
             'currency' => (string) $order->get_currency(),
-            'paymentMethodCode' => (string) $order->get_payment_method(),
+            'paymentMethodCode' => $paymentMethodCode !== '' ? $paymentMethodCode : (string) $order->get_payment_method(),
             'totalPayment' => wc_format_decimal((float) $order->get_total(), 2),
         ];
     }
@@ -250,20 +289,37 @@ final class InvoiceService
     private function buildTotalsWithTax(WC_Order $order): array
     {
         $business = $this->businessRepository->read();
-        $taxCode = $business?->taxTypeCode ?? '2';
-        $taxCatalogItem = $this->resolveTaxCatalogItem($business?->taxCatalogId ?? 0);
-        $percentageCode = $taxCatalogItem['code'];
+        $taxTypeCode = $business?->taxTypeCode ?? '2';
+        $ratesById = $this->resolveOrderTaxRatePercents($order);
+        $catalogIndex = $this->resolveTaxCatalogIndex();
+        $fallbackTaxProfile = $this->resolveFallbackTaxProfile($business?->taxCatalogId ?? 0);
+
+        $accumulator = [];
+
+        foreach ($order->get_items() as $item) {
+            $taxProfile = $this->resolveItemTaxProfile($item, $ratesById, $catalogIndex, $fallbackTaxProfile);
+            $key = $taxTypeCode . '|' . $taxProfile['percentageCode'];
+
+            if (!isset($accumulator[$key])) {
+                $accumulator[$key] = [
+                    'taxCode' => $taxTypeCode,
+                    'percentageCode' => $taxProfile['percentageCode'],
+                    'taxableBase' => 0.0,
+                    'taxValue' => 0.0,
+                ];
+            }
+
+            $accumulator[$key]['taxableBase'] += (float) $item->get_total();
+            $accumulator[$key]['taxValue'] += $taxProfile['taxValue'];
+        }
 
         $totals = [];
-        foreach ($order->get_items('tax') as $taxItem) {
-            $taxAmount = (float) $taxItem->get_tax_total() + (float) $taxItem->get_shipping_tax_total();
-            $taxableBase = (float) $order->get_total() - $taxAmount;
-
+        foreach ($accumulator as $row) {
             $totals[] = [
-                'taxCode' => $taxCode,
-                'percentageCode' => $percentageCode,
-                'taxableBase' => wc_format_decimal($taxableBase, 2),
-                'taxValue' => wc_format_decimal($taxAmount, 2),
+                'taxCode' => $row['taxCode'],
+                'percentageCode' => $row['percentageCode'],
+                'taxableBase' => wc_format_decimal($row['taxableBase'], 2),
+                'taxValue' => wc_format_decimal($row['taxValue'], 2),
             ];
         }
 
@@ -277,16 +333,16 @@ final class InvoiceService
     {
         $business = $this->businessRepository->read();
         $taxTypeCode = $business?->taxTypeCode ?? '2';
-        $taxCatalogItem = $this->resolveTaxCatalogItem($business?->taxCatalogId ?? 0);
-        $percentageCode = $taxCatalogItem['code'];
-        $rate = $taxCatalogItem['ratePercent'];
+        $ratesById = $this->resolveOrderTaxRatePercents($order);
+        $catalogIndex = $this->resolveTaxCatalogIndex();
+        $fallbackTaxProfile = $this->resolveFallbackTaxProfile($business?->taxCatalogId ?? 0);
 
         $details = [];
 
         foreach ($order->get_items() as $item) {
             $quantity = (float) $item->get_quantity();
             $unitPrice = $quantity > 0 ? ((float) $item->get_subtotal() / $quantity) : 0.0;
-            $taxValue = (float) $item->get_total_tax();
+            $taxProfile = $this->resolveItemTaxProfile($item, $ratesById, $catalogIndex, $fallbackTaxProfile);
 
             $details[] = [
                 'productCode' => (string) $item->get_product_id(),
@@ -297,10 +353,10 @@ final class InvoiceService
                 'discount' => wc_format_decimal((float) $item->get_subtotal() - (float) $item->get_total(), 2),
                 'subTotal' => wc_format_decimal((float) $item->get_total(), 2),
                 'taxTypeCode' => $taxTypeCode,
-                'percentageCode' => $taxValue > 0 ? $percentageCode : '0',
-                'rate' => $taxValue > 0 ? $rate : '0',
+                'percentageCode' => $taxProfile['percentageCode'],
+                'rate' => $taxProfile['ratePercent'],
                 'taxableBaseTax' => wc_format_decimal((float) $item->get_total(), 2),
-                'taxValue' => wc_format_decimal($taxValue, 2),
+                'taxValue' => wc_format_decimal($taxProfile['taxValue'], 2),
             ];
         }
 
@@ -308,19 +364,70 @@ final class InvoiceService
     }
 
     /**
+     * @return array<int, float>
+     */
+    private function resolveOrderTaxRatePercents(WC_Order $order): array
+    {
+        $ratesById = [];
+
+        foreach ($order->get_items('tax') as $taxItem) {
+            if (!method_exists($taxItem, 'get_rate_id') || !method_exists($taxItem, 'get_rate_percent')) {
+                continue;
+            }
+
+            $rateId = (int) $taxItem->get_rate_id();
+            if ($rateId <= 0) {
+                continue;
+            }
+
+            $ratesById[$rateId] = (float) $taxItem->get_rate_percent();
+        }
+
+        return $ratesById;
+    }
+
+    /**
+     * @return array{byRatePercent:array<string, array{code:string, ratePercent:string}>, zeroCode:string}
+     */
+    private function resolveTaxCatalogIndex(): array
+    {
+        $catalog = $this->taxCatalogRepository->all();
+
+        $byRatePercent = [];
+        $zeroCode = '0';
+
+        foreach ($catalog as $item) {
+            $ratePercentFloat = (float) $item['rateDecimal'] * 100;
+            $ratePercent = $this->formatRatePercent($ratePercentFloat);
+            $key = number_format($ratePercentFloat, 4, '.', '');
+
+            $byRatePercent[$key] = [
+                'code' => (string) $item['code'],
+                'ratePercent' => $ratePercent,
+            ];
+
+            if ((string) $item['code'] === '0') {
+                $zeroCode = '0';
+            }
+        }
+
+        return [
+            'byRatePercent' => $byRatePercent,
+            'zeroCode' => $zeroCode,
+        ];
+    }
+
+    /**
      * @return array{code:string, ratePercent:string}
      */
-    private function resolveTaxCatalogItem(int $taxCatalogId): array
+    private function resolveFallbackTaxProfile(int $taxCatalogId): array
     {
         $catalogItem = $this->taxCatalogRepository->findById($taxCatalogId);
         if ($catalogItem === null) {
             return ['code' => '0', 'ratePercent' => '0'];
         }
 
-        $ratePercent = (string) ((float) $catalogItem['rateDecimal'] * 100);
-        if (substr($ratePercent, -2) === '.0') {
-            $ratePercent = substr($ratePercent, 0, -2);
-        }
+        $ratePercent = $this->formatRatePercent((float) $catalogItem['rateDecimal'] * 100);
 
         return [
             'code' => (string) $catalogItem['code'],
@@ -329,14 +436,114 @@ final class InvoiceService
     }
 
     /**
+     * @param object $item
+     * @param array<int, float> $ratesById
+     * @param array{byRatePercent:array<string, array{code:string, ratePercent:string}>, zeroCode:string} $catalogIndex
+     * @param array{code:string, ratePercent:string} $fallbackTaxProfile
+     * @return array{percentageCode:string, ratePercent:string, taxValue:float}
+     */
+    private function resolveItemTaxProfile(object $item, array $ratesById, array $catalogIndex, array $fallbackTaxProfile): array
+    {
+        $lineTotal = (float) $item->get_total();
+        $taxValue = (float) $item->get_total_tax();
+        $hasAssignedTaxes = $this->itemHasAssignedTaxes($item);
+        if (!$hasAssignedTaxes && $lineTotal > 0.0) {
+            $fallbackRatePercent = (float) $fallbackTaxProfile['ratePercent'];
+            $fallbackTaxValue = ($lineTotal * $fallbackRatePercent) / 100;
+
+            return [
+                'percentageCode' => $fallbackTaxProfile['code'],
+                'ratePercent' => $fallbackTaxProfile['ratePercent'],
+                'taxValue' => (float) wc_format_decimal($fallbackTaxValue, 2),
+            ];
+        }
+
+        $ratePercentFloat = $this->resolveItemRatePercent($item, $ratesById, $taxValue);
+
+        if ($ratePercentFloat <= 0.0) {
+            return [
+                'percentageCode' => $catalogIndex['zeroCode'],
+                'ratePercent' => '0',
+                'taxValue' => $taxValue,
+            ];
+        }
+
+        $rateKey = number_format($ratePercentFloat, 4, '.', '');
+        $catalogEntry = $catalogIndex['byRatePercent'][$rateKey] ?? null;
+        if ($catalogEntry === null) {
+            throw new RuntimeException(
+                'No existe en el catalogo una tasa IVA para el porcentaje real de WooCommerce: '
+                . $this->formatRatePercent($ratePercentFloat) . '%.'
+            );
+        }
+
+        return [
+            'percentageCode' => $catalogEntry['code'],
+            'ratePercent' => $catalogEntry['ratePercent'],
+            'taxValue' => $taxValue,
+        ];
+    }
+
+    /**
+     * @param object $item
+     */
+    private function itemHasAssignedTaxes(object $item): bool
+    {
+        $taxes = $item->get_taxes();
+        if (!is_array($taxes) || !isset($taxes['total']) || !is_array($taxes['total'])) {
+            return false;
+        }
+
+        return $taxes['total'] !== [];
+    }
+
+    /**
+     * @param object $item
+     * @param array<int, float> $ratesById
+     */
+    private function resolveItemRatePercent(object $item, array $ratesById, float $taxValue): float
+    {
+        $taxes = $item->get_taxes();
+        $taxTotals = is_array($taxes) && isset($taxes['total']) && is_array($taxes['total']) ? $taxes['total'] : [];
+
+        foreach ($taxTotals as $rateId => $lineTaxValue) {
+            if ((float) $lineTaxValue <= 0.0) {
+                continue;
+            }
+
+            $rateIdInt = (int) $rateId;
+            if (isset($ratesById[$rateIdInt])) {
+                return (float) $ratesById[$rateIdInt];
+            }
+        }
+
+        if ($taxValue <= 0.0) {
+            return 0.0;
+        }
+
+        $lineTotal = (float) $item->get_total();
+        if ($lineTotal <= 0.0) {
+            return 0.0;
+        }
+
+        return ($taxValue / $lineTotal) * 100;
+    }
+
+    private function formatRatePercent(float $ratePercent): string
+    {
+        $formatted = number_format($ratePercent, 4, '.', '');
+
+        return rtrim(rtrim($formatted, '0'), '.');
+    }
+
+    /**
      * @param array<string, mixed> $payload
      * @return array{ok:true,result:array{accessKey:?string,isReceived:?bool,isAuthorized:?bool,xmlFileSigned:?string}}|array{ok:false,error:array{accessKey:?string,isReceived:?bool,isAuthorized:?bool,xmlFileSigned:?string,type:?string,status:?int,instance:?string,errorCode:?string,title:?string,detail:?string,internalDetail:?string}}
      */
     private function sendInvoiceToSri(array $payload): array
     {
-        $business = $this->businessRepository->read();
-        $baseUrl = $business?->apiBaseUrl ?? '';
-        $endpoint = rtrim($baseUrl, '/') . '/invoice/sign';
+        $baseUrl = $this->resolveApiBaseUrl();
+        $endpoint = $this->resolveApiEndpoint();
 
         if ($baseUrl === '') {
             return [
@@ -425,6 +632,135 @@ final class InvoiceService
         ];
     }
 
+    private function resolveApiBaseUrl(): string
+    {
+        $business = $this->businessRepository->read();
+
+        return trim((string) ($business?->apiBaseUrl ?? ''));
+    }
+
+    private function resolveSequentialForInvoice(WC_Order $order, int $invoiceId): string
+    {
+        $storedRequest = $this->invoiceRepository->getRequestDataByInvoiceId($invoiceId);
+        $storedSequential = trim((string) ($storedRequest['documentInfo']['sequential'] ?? ''));
+        if ($storedSequential !== '') {
+            return $this->formatSequentialToNineDigits($storedSequential);
+        }
+
+        $business = $this->businessRepository->read();
+        $businessSequential = trim((string) ($business?->sequential ?? ''));
+        if ($business !== null && $businessSequential !== '') {
+            return $this->formatSequentialToNineDigits($businessSequential);
+        }
+
+        return $this->resolveOrderNumberSequential($order);
+    }
+
+    private function resolveOrderNumberSequential(WC_Order $order): string
+    {
+        $orderNumber = preg_replace('/\D+/', '', (string) $order->get_order_number()) ?? '';
+        if ($orderNumber === '') {
+            $orderNumber = (string) $order->get_id();
+        }
+
+        return $this->formatSequentialToNineDigits($orderNumber);
+    }
+
+    private function formatSequentialToNineDigits(string $value): string
+    {
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+        if ($digits === '') {
+            return str_pad('0', 9, '0', STR_PAD_LEFT);
+        }
+
+        if (strlen($digits) > 9) {
+            $digits = substr($digits, -9);
+        }
+
+        return str_pad($digits, 9, '0', STR_PAD_LEFT);
+    }
+
+    private function advanceBusinessSequential(BusinessData $business, string $currentSequential): void
+    {
+        if ($business->id === null || $business->id <= 0) {
+            return;
+        }
+
+        $current = (int) (preg_replace('/\D+/', '', $currentSequential) ?? '0');
+        if ($current <= 0) {
+            return;
+        }
+
+        if ($current >= 999999999) {
+            throw new RuntimeException('El secuencial de negocio supero el limite maximo permitido (999999999).');
+        }
+
+        $nextSequential = (string) ($current + 1);
+        $updated = $this->businessRepository->update(
+            $business->id,
+            new BusinessData(
+                $business->id,
+                $business->tradeName,
+                $business->businessName,
+                $business->businessAddress,
+                $business->ruc,
+                $business->iconUrl,
+                $business->signature,
+                $business->secretKey,
+                $business->environment,
+                $business->apiBaseUrl,
+                $business->taxTypeCode,
+                $business->taxCatalogId,
+                $business->paymentMethodCode,
+                $business->branch,
+                $business->emissionPoint,
+                $nextSequential,
+                $business->obligatedAccounting
+            )
+        );
+
+        if (!$updated) {
+            throw new RuntimeException('No se pudo actualizar el secuencial de negocio.');
+        }
+    }
+
+    private function advanceBusinessSequentialAfterAuthorization(int $invoiceId): void
+    {
+        $business = $this->businessRepository->read();
+        if ($business === null) {
+            return;
+        }
+
+        $businessSequential = trim((string) ($business->sequential ?? ''));
+        if ($businessSequential === '') {
+            return;
+        }
+
+        $storedRequest = $this->invoiceRepository->getRequestDataByInvoiceId($invoiceId);
+        $storedSequential = trim((string) ($storedRequest['documentInfo']['sequential'] ?? ''));
+        if ($storedSequential === '') {
+            return;
+        }
+
+        $normalizedBusinessSequential = $this->formatSequentialToNineDigits($businessSequential);
+        $normalizedStoredSequential = $this->formatSequentialToNineDigits($storedSequential);
+        if ($normalizedBusinessSequential !== $normalizedStoredSequential) {
+            return;
+        }
+
+        $this->advanceBusinessSequential($business, $businessSequential);
+    }
+
+    private function resolveApiEndpoint(): string
+    {
+        return rtrim($this->resolveApiBaseUrl(), '/') . '/invoice/sign';
+    }
+
+    private function isDebugEnabled(): bool
+    {
+        return defined('WP_DEBUG') && WP_DEBUG;
+    }
+
     private function resolveStatusFromResult(?bool $isReceived, ?bool $isAuthorized): string
     {
         if ($isAuthorized === true) {
@@ -436,5 +772,19 @@ final class InvoiceService
         }
 
         return 'pendiente';
+    }
+
+    private function normalizeThreeDigits(string $value): string
+    {
+        $digits = preg_replace('/\D+/', '', $value) ?? '';
+        if ($digits === '') {
+            return '';
+        }
+
+        if (strlen($digits) > 3) {
+            $digits = substr($digits, -3);
+        }
+
+        return str_pad($digits, 3, '0', STR_PAD_LEFT);
     }
 }

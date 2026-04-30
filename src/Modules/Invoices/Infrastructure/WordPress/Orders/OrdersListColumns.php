@@ -117,7 +117,13 @@ final class OrdersListColumns
 
         $sendResult = $this->invoiceService->registerManualSriSendAttemptDetailed($order);
         if (!$sendResult['ok']) {
-            wp_send_json_error(['message' => $sendResult['message']], 500);
+            wp_send_json_error(
+                [
+                    'message' => $sendResult['message'],
+                    'debug' => $sendResult['debug'] ?? null,
+                ],
+                500
+            );
         }
 
         $status = $this->invoiceRepository->getSriStatusByOrderId($orderId);
@@ -127,6 +133,7 @@ final class OrdersListColumns
                 'isReceived' => $status['isReceived'],
                 'isAuthorized' => $status['isAuthorized'],
             ],
+            'debug' => $sendResult['debug'] ?? null,
         ]);
     }
 

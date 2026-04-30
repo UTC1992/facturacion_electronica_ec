@@ -19,6 +19,7 @@ final class BusinessTableMigrator
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             tradeName VARCHAR(150) NOT NULL DEFAULT '',
             businessName VARCHAR(150) NOT NULL DEFAULT '',
+            businessAddress VARCHAR(255) NOT NULL DEFAULT '',
             ruc VARCHAR(13) NOT NULL DEFAULT '',
             iconUrl VARCHAR(255) NOT NULL DEFAULT '',
             signature TEXT NOT NULL,
@@ -27,10 +28,12 @@ final class BusinessTableMigrator
             apiBaseUrl VARCHAR(255) NOT NULL DEFAULT '',
             taxTypeCode VARCHAR(10) NOT NULL DEFAULT '',
             taxCatalogId BIGINT UNSIGNED NOT NULL DEFAULT 0,
+            paymentMethodCode VARCHAR(10) NOT NULL DEFAULT '01',
             taxPercentageCode VARCHAR(10) NOT NULL DEFAULT '',
             branch VARCHAR(10) NOT NULL DEFAULT '',
             emissionPoint VARCHAR(10) NOT NULL DEFAULT '',
             sequential VARCHAR(9) NULL,
+            obligatedAccounting VARCHAR(2) NOT NULL DEFAULT 'NO',
             createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY (id)
@@ -44,6 +47,7 @@ final class BusinessTableMigrator
     {
         $this->addColumnIfMissing($tableName, 'tradeName', "VARCHAR(150) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'businessName', "VARCHAR(150) NOT NULL DEFAULT ''");
+        $this->addColumnIfMissing($tableName, 'businessAddress', "VARCHAR(255) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'ruc', "VARCHAR(13) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'iconUrl', "VARCHAR(255) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'signature', 'TEXT NOT NULL');
@@ -52,10 +56,12 @@ final class BusinessTableMigrator
         $this->addColumnIfMissing($tableName, 'apiBaseUrl', "VARCHAR(255) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'taxTypeCode', "VARCHAR(10) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'taxCatalogId', 'BIGINT UNSIGNED NOT NULL DEFAULT 0');
+        $this->addColumnIfMissing($tableName, 'paymentMethodCode', "VARCHAR(10) NOT NULL DEFAULT '01'");
         $this->addColumnIfMissing($tableName, 'taxPercentageCode', "VARCHAR(10) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'branch', "VARCHAR(10) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'emissionPoint', "VARCHAR(10) NOT NULL DEFAULT ''");
         $this->addColumnIfMissing($tableName, 'sequential', 'VARCHAR(9) NULL');
+        $this->addColumnIfMissing($tableName, 'obligatedAccounting', "VARCHAR(2) NOT NULL DEFAULT 'NO'");
         $this->addColumnIfMissing($tableName, 'createdAt', 'DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP');
         $this->addColumnIfMissing(
             $tableName,
