@@ -89,6 +89,11 @@ final class OrdersListColumns
             $this->redirectWithResult('orderNotFound', $orderId);
         }
 
+        $status = $this->invoiceRepository->getSriStatusByOrderId($orderId);
+        if ($this->isAlreadySentAndAuthorized($status)) {
+            $this->redirectWithResult('alreadyAuthorized', $orderId);
+        }
+
         $wasRegistered = $this->invoiceService->registerManualSriSendAttempt($order);
         if (!$wasRegistered) {
             $this->redirectWithResult('attemptError', $orderId);
@@ -113,6 +118,17 @@ final class OrdersListColumns
         $order = wc_get_order($orderId);
         if (!$order instanceof WC_Order) {
             wp_send_json_error(['message' => 'No existe la orden indicada.'], 404);
+        }
+
+        $status = $this->invoiceRepository->getSriStatusByOrderId($orderId);
+        if ($this->isAlreadySentAndAuthorized($status)) {
+            wp_send_json_success([
+                'message' => 'Ya enviado y autorizado por el SRI.',
+                'status' => [
+                    'isReceived' => $status['isReceived'],
+                    'isAuthorized' => $status['isAuthorized'],
+                ],
+            ]);
         }
 
         $sendResult = $this->invoiceService->registerManualSriSendAttemptDetailed($order);
@@ -194,6 +210,11 @@ final class OrdersListColumns
         }
 
         if ($column === 'facturacionEcSendSRI') {
+            if ($this->isAlreadySentAndAuthorized($status)) {
+                echo '<span title="' . esc_attr('Ya enviado y autorizado por el SRI.') . '">✓</span>';
+                return;
+            }
+
             $nonce = wp_create_nonce(self::NONCE_ACTION);
             echo '<button type="button" class="button button-small facturacion-ec-send-sri" data-order-id="' . esc_attr((string) $orderId) . '" data-nonce="' . esc_attr($nonce) . '">Enviar SRI</button>';
         }
@@ -212,6 +233,14 @@ final class OrdersListColumns
         }
 
         return '<span' . $attrs . ' title="' . esc_attr($label . ': Pendiente') . '">⏳</span>';
+    }
+
+    /**
+     * @param array{isReceived:?bool,isAuthorized:?bool} $status
+     */
+    private function isAlreadySentAndAuthorized(array $status): bool
+    {
+        return ($status['isReceived'] ?? null) === true && ($status['isAuthorized'] ?? null) === true;
     }
 
     private function redirectWithResult(string $result, int $orderId): void

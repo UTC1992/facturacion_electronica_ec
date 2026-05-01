@@ -78,6 +78,30 @@ final class WpdbInvoiceRepository implements InvoiceRepository
         ];
     }
 
+    public function getSriAccessKeyByOrderId(int $orderId): ?string
+    {
+        global $wpdb;
+
+        $value = $wpdb->get_var(
+            $wpdb->prepare(
+                "SELECT responseAccessKey
+                FROM {$this->tableName()}
+                WHERE orderId = %d
+                ORDER BY id DESC
+                LIMIT 1",
+                $orderId
+            )
+        );
+
+        if ($value === null) {
+            return null;
+        }
+
+        $accessKey = trim((string) $value);
+
+        return $accessKey === '' ? null : $accessKey;
+    }
+
     public function getInvoiceNumberByOrderId(int $orderId): ?string
     {
         global $wpdb;

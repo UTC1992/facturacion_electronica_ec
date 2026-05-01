@@ -30,6 +30,7 @@ interface InvoiceRepository
      * @return array{isReceived: ?bool, isAuthorized: ?bool}
      */
     public function getSriStatusByOrderId(int $orderId): array;
+    public function getSriAccessKeyByOrderId(int $orderId): ?string;
 
     public function getInvoiceNumberByOrderId(int $orderId): ?string;
 

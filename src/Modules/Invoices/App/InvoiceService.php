@@ -72,46 +72,75 @@ final class InvoiceService
             return ['ok' => false, 'message' => 'No existe invoice para esta orden.'];
         }
 
-        // Actualiza base en invoices con informacion vigente antes del envio.
         $details = $this->buildDetails($order);
-        $totalsWithTax = $this->buildTotalsWithTax($order);
-        $sequential = $this->resolveSequentialForInvoice($order, $invoiceId);
-
-        $this->invoiceRepository->updateRequestData(
-            $invoiceId,
-            $this->buildDocumentInfo($order, $sequential),
-            $this->buildCustomer($order),
-            $this->buildPayment($order),
-            $this->buildAdditionalInfo($order),
-            $totalsWithTax
+        $sriStatus = $this->invoiceRepository->getSriStatusByOrderId($orderId);
+        $storedRequest = $this->invoiceRepository->getRequestDataByInvoiceId($invoiceId);
+        $storedRequestMissing = $storedRequest === null;
+        if ($storedRequestMissing) {
+            $storedRequest = $this->emptyStoredRequestData();
+        }
+        $invoicePayload = $this->buildInvoicePayloadFromStoredRequest($storedRequest, $details);
+        $sendPlan = $this->resolveSendPlan(
+            $sriStatus,
+            $invoicePayload,
+            $storedRequest,
+            $this->invoiceRepository->getSriAccessKeyByOrderId($orderId)
         );
 
-        $storedRequest = $this->invoiceRepository->getRequestDataByInvoiceId($invoiceId);
-        if ($storedRequest === null) {
-            return ['ok' => false, 'message' => 'No se pudo leer la data base desde invoices.'];
+        if (!$sendPlan['shouldSend']) {
+            return ['ok' => true, 'message' => $sendPlan['message']];
+        }
+        if ($storedRequestMissing && $sendPlan['endpointPath'] === '/invoice/retry') {
+            return ['ok' => false, 'message' => 'No existe data persistida en invoices para ejecutar reintento.'];
         }
 
-        $payload = [
-            'documentInfo' => $storedRequest['documentInfo'],
-            'customer' => $storedRequest['customer'],
-            'payment' => $storedRequest['payment'],
-            'details' => $details,
-            'additionalInfo' => $storedRequest['additionalInfo'],
-            'totalsWithTax' => $totalsWithTax,
-        ];
+        if ($sendPlan['endpointPath'] === '/invoice/sign') {
+            $totalsWithTax = $this->buildTotalsWithTax($order);
+            $sequential = $this->resolveSequentialForInvoice($order, $invoiceId);
+            $persistedAccessKey = trim((string) ($storedRequest['documentInfo']['accessKey'] ?? ''));
+
+            $this->invoiceRepository->updateRequestData(
+                $invoiceId,
+                $this->buildDocumentInfo($order, $sequential, $persistedAccessKey),
+                $this->buildCustomer($order),
+                $this->buildPayment($order),
+                $this->buildAdditionalInfo($order),
+                $totalsWithTax
+            );
+
+            $storedRequest = $this->invoiceRepository->getRequestDataByInvoiceId($invoiceId);
+            if ($storedRequest === null) {
+                return ['ok' => false, 'message' => 'No se pudo leer la data base desde invoices.'];
+            }
+
+            $sendPlan['payload'] = $this->buildInvoicePayloadFromStoredRequest($storedRequest, $details, $totalsWithTax);
+        }
 
         $debug = null;
         if ($this->isDebugEnabled()) {
             $debug = [
-                'endpoint' => $this->resolveApiEndpoint(),
-                'payload' => $payload,
+                'endpoint' => $this->resolveApiEndpoint($sendPlan['endpointPath']),
+                'payload' => $sendPlan['payload'],
             ];
         }
 
-        $attemptId = $this->invoiceAttemptRepository->createStarted($invoiceId, $orderId, 'manual_button', $payload);
+        $attemptPayload = $sendPlan['payload'];
+        $attemptPayload['endpointUsed'] = $sendPlan['endpointPath'];
+        if ($sendPlan['retryMode'] !== null) {
+            $attemptPayload['retryMode'] = $sendPlan['retryMode'];
+        }
+
+        $attemptId = $this->invoiceAttemptRepository->createStarted(
+            $invoiceId,
+            $orderId,
+            'manual_button',
+            $sendPlan['endpointPath'],
+            $sendPlan['retryMode'],
+            $attemptPayload
+        );
         $this->invoiceRepository->updateStatus($invoiceId, 'enviando', true);
 
-        $response = $this->sendInvoiceToSri($payload);
+        $response = $this->sendInvoiceToSri($sendPlan['payload'], $sendPlan['endpointPath']);
         if ($debug !== null) {
             $debug['apiResponse'] = $response;
         }
@@ -180,16 +209,17 @@ final class InvoiceService
             $error['isReceived'],
             $error['isAuthorized'],
             $error['xmlFileSigned'],
-            $error['type'],
-            $error['status'],
-            $error['instance'],
-            $error['errorCode'],
-            $error['title'],
-            $error['detail'],
-            $error['internalDetail']
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
         );
-        $this->invoiceRepository->updateStatus($invoiceId, 'error', false);
-        $order->add_order_note('Facturacion EC: fallo en envio inicial al SRI.');
+        $nextStatus = $this->resolveStatusForError($error['isReceived'], $error['isAuthorized']);
+        $this->invoiceRepository->updateStatus($invoiceId, $nextStatus, false);
+        $order->add_order_note('Facturacion EC: fallo en envio manual al SRI.');
 
         if ($attemptId > 0) {
             $this->invoiceAttemptRepository->finish(
@@ -216,12 +246,12 @@ final class InvoiceService
     /**
      * @return array<string, mixed>
      */
-    private function buildDocumentInfo(WC_Order $order, string $sequential): array
+    private function buildDocumentInfo(WC_Order $order, string $sequential, string $accessKey = ''): array
     {
         $business = $this->businessRepository->read();
 
         return [
-            'accessKey' => '',
+            'accessKey' => $accessKey,
             'businessName' => $business?->businessName ?? '',
             'commercialName' => $business?->tradeName ?? '',
             'businessAddress' => $business?->businessAddress ?? '',
@@ -537,13 +567,128 @@ final class InvoiceService
     }
 
     /**
+     * @return array{
+     *   documentInfo: array<string, mixed>,
+     *   customer: array<string, mixed>,
+     *   payment: array<string, mixed>,
+     *   additionalInfo: array<int, array<string, string>>,
+     *   totalsWithTax: array<int, array<string, mixed>>
+     * }
+     */
+    private function emptyStoredRequestData(): array
+    {
+        return [
+            'documentInfo' => [],
+            'customer' => [],
+            'payment' => [],
+            'additionalInfo' => [],
+            'totalsWithTax' => [],
+        ];
+    }
+
+    /**
+     * @param array{
+     *   documentInfo: array<string, mixed>,
+     *   customer: array<string, mixed>,
+     *   payment: array<string, mixed>,
+     *   details?: array<int, array<string, mixed>>,
+     *   additionalInfo: array<int, array<string, string>>,
+     *   totalsWithTax: array<int, array<string, mixed>>
+     * } $storedRequest
+     * @param array<int, array<string, mixed>> $details
+     * @param array<int, array<string, mixed>>|null $totalsWithTaxOverride
+     * @return array<string, mixed>
+     */
+    private function buildInvoicePayloadFromStoredRequest(
+        array $storedRequest,
+        array $details,
+        ?array $totalsWithTaxOverride = null
+    ): array {
+        $storedDetails = $storedRequest['details'] ?? null;
+        $resolvedDetails = is_array($storedDetails) ? $storedDetails : $details;
+
+        return [
+            'documentInfo' => $storedRequest['documentInfo'],
+            'customer' => $storedRequest['customer'],
+            'payment' => $storedRequest['payment'],
+            'details' => $resolvedDetails,
+            'additionalInfo' => $storedRequest['additionalInfo'],
+            'totalsWithTax' => $totalsWithTaxOverride ?? $storedRequest['totalsWithTax'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array{shouldSend:bool,endpointPath:string,payload:array<string,mixed>,retryMode:?string,message:string}
+     */
+    private function resolveSendPlan(
+        array $sriStatus,
+        array $invoicePayload,
+        array $storedRequest,
+        ?string $storedResponseAccessKey
+    ): array
+    {
+        $isReceived = $sriStatus['isReceived'] ?? null;
+        $isAuthorized = $sriStatus['isAuthorized'] ?? null;
+
+        if ($isAuthorized === true) {
+            return [
+                'shouldSend' => false,
+                'endpointPath' => '/invoice/retry',
+                'payload' => [],
+                'retryMode' => null,
+                'message' => 'La factura ya se encuentra autorizada; no se envia nuevamente.',
+            ];
+        }
+
+        if ($isReceived === true) {
+            $accessKey = trim((string) ($storedResponseAccessKey ?? ''));
+            if ($accessKey === '') {
+                $accessKey = trim((string) ($storedRequest['documentInfo']['accessKey'] ?? ''));
+            }
+
+            return [
+                'shouldSend' => true,
+                'endpointPath' => '/invoice/retry',
+                'payload' => [
+                    'retryMode' => 'authorization_only',
+                    'accessKey' => $accessKey,
+                ],
+                'retryMode' => 'authorization_only',
+                'message' => '',
+            ];
+        }
+
+        if ($isReceived === false) {
+            return [
+                'shouldSend' => true,
+                'endpointPath' => '/invoice/retry',
+                'payload' => [
+                    'retryMode' => 'full',
+                    'invoice' => $invoicePayload,
+                ],
+                'retryMode' => 'full',
+                'message' => '',
+            ];
+        }
+
+        return [
+            'shouldSend' => true,
+            'endpointPath' => '/invoice/sign',
+            'payload' => $invoicePayload,
+            'retryMode' => null,
+            'message' => '',
+        ];
+    }
+
+    /**
      * @param array<string, mixed> $payload
      * @return array{ok:true,result:array{accessKey:?string,isReceived:?bool,isAuthorized:?bool,xmlFileSigned:?string}}|array{ok:false,error:array{accessKey:?string,isReceived:?bool,isAuthorized:?bool,xmlFileSigned:?string,type:?string,status:?int,instance:?string,errorCode:?string,title:?string,detail:?string,internalDetail:?string}}
      */
-    private function sendInvoiceToSri(array $payload): array
+    private function sendInvoiceToSri(array $payload, string $endpointPath): array
     {
         $baseUrl = $this->resolveApiBaseUrl();
-        $endpoint = $this->resolveApiEndpoint();
+        $endpoint = $this->resolveApiEndpoint($endpointPath);
 
         if ($baseUrl === '') {
             return [
@@ -751,9 +896,9 @@ final class InvoiceService
         $this->advanceBusinessSequential($business, $businessSequential);
     }
 
-    private function resolveApiEndpoint(): string
+    private function resolveApiEndpoint(string $endpointPath = '/invoice/sign'): string
     {
-        return rtrim($this->resolveApiBaseUrl(), '/') . '/invoice/sign';
+        return rtrim($this->resolveApiBaseUrl(), '/') . '/' . ltrim($endpointPath, '/');
     }
 
     private function isDebugEnabled(): bool
@@ -772,6 +917,15 @@ final class InvoiceService
         }
 
         return 'pendiente';
+    }
+
+    private function resolveStatusForError(?bool $isReceived, ?bool $isAuthorized): string
+    {
+        if ($isReceived === null && $isAuthorized === null) {
+            return 'error';
+        }
+
+        return $this->resolveStatusFromResult($isReceived, $isAuthorized);
     }
 
     private function normalizeThreeDigits(string $value): string

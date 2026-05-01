@@ -12,6 +12,7 @@ use FacturacionEc\Modules\Invoices\Infrastructure\Persistence\WpdbInvoiceReposit
 use FacturacionEc\Modules\Invoices\Infrastructure\WordPress\Checkout\CheckoutFiscalFields;
 use FacturacionEc\Modules\Invoices\Infrastructure\WordPress\Orders\CreateInvoiceOnOrderCreated;
 use FacturacionEc\Modules\Invoices\Infrastructure\WordPress\Orders\OrdersListColumns;
+use FacturacionEc\Modules\Invoices\Infrastructure\WordPress\Orders\SendInvoiceOnOrderCompleted;
 
 final class InvoicesModuleServiceProvider
 {
@@ -34,6 +35,7 @@ final class InvoicesModuleServiceProvider
 
         (new CheckoutFiscalFields())->register();
         (new CreateInvoiceOnOrderCreated($invoiceService))->register();
+        (new SendInvoiceOnOrderCompleted($invoiceService))->register();
         (new OrdersListColumns($invoiceRepository, $invoiceService))->register();
     }
 }

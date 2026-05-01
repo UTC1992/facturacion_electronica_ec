@@ -13,6 +13,8 @@ interface InvoiceAttemptRepository
         int $invoiceId,
         int $orderId,
         string $triggerType,
+        string $endpointUsed,
+        ?string $retryMode,
         array $requestPayload
     ): int;
 

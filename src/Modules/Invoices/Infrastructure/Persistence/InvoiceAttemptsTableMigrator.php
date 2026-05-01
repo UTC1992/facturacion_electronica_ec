@@ -20,6 +20,8 @@ final class InvoiceAttemptsTableMigrator
             invoiceId BIGINT UNSIGNED NOT NULL,
             orderId BIGINT UNSIGNED NOT NULL,
             triggerType VARCHAR(30) NOT NULL DEFAULT 'manual',
+            endpointUsed VARCHAR(40) NOT NULL DEFAULT '/invoice/sign',
+            retryMode VARCHAR(30) NULL,
             status VARCHAR(20) NOT NULL DEFAULT 'started',
             requestJson LONGTEXT NULL,
             responseJson LONGTEXT NULL,
@@ -39,6 +41,28 @@ final class InvoiceAttemptsTableMigrator
         ) {$charsetCollate};";
 
         dbDelta($sql);
+        $this->syncMissingColumns($tableName);
+    }
+
+    private function syncMissingColumns(string $tableName): void
+    {
+        $this->addColumnIfMissing($tableName, 'endpointUsed', "VARCHAR(40) NOT NULL DEFAULT '/invoice/sign'");
+        $this->addColumnIfMissing($tableName, 'retryMode', 'VARCHAR(30) NULL');
+    }
+
+    private function addColumnIfMissing(string $tableName, string $columnName, string $definition): void
+    {
+        global $wpdb;
+
+        $existingColumn = $wpdb->get_var(
+            $wpdb->prepare("SHOW COLUMNS FROM {$tableName} LIKE %s", $columnName)
+        );
+
+        if ($existingColumn !== null) {
+            return;
+        }
+
+        $wpdb->query("ALTER TABLE {$tableName} ADD COLUMN {$columnName} {$definition}");
     }
 
     private function tableName(): string

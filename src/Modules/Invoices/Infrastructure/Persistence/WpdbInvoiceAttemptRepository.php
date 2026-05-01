@@ -12,6 +12,8 @@ final class WpdbInvoiceAttemptRepository implements InvoiceAttemptRepository
         int $invoiceId,
         int $orderId,
         string $triggerType,
+        string $endpointUsed,
+        ?string $retryMode,
         array $requestPayload
     ): int {
         global $wpdb;
@@ -22,11 +24,13 @@ final class WpdbInvoiceAttemptRepository implements InvoiceAttemptRepository
                 'invoiceId' => $invoiceId,
                 'orderId' => $orderId,
                 'triggerType' => sanitize_text_field($triggerType),
+                'endpointUsed' => sanitize_text_field($endpointUsed),
+                'retryMode' => $retryMode === null ? null : sanitize_text_field($retryMode),
                 'status' => 'started',
                 'requestJson' => (string) wp_json_encode($requestPayload),
                 'startedAt' => current_time('mysql'),
             ],
-            ['%d', '%d', '%s', '%s', '%s', '%s']
+            ['%d', '%d', '%s', '%s', '%s', '%s', '%s']
         );
 
         if ($result === false) {
