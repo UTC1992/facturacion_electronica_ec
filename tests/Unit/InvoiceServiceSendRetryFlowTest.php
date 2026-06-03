@@ -84,9 +84,12 @@ final class InvoiceServiceSendRetryFlowTest extends TestCase
         $this->mockHttpResult(true, true, 'AK-SUCCESS');
 
         $result = $this->service->registerManualSriSendAttemptDetailed($this->order);
+        $payload = $this->decodeRequestPayload($this->httpCalls[0]['args']);
 
         $this->assertTrue($result['ok']);
         $this->assertStringEndsWith('/invoice/sign', $this->httpCalls[0]['url']);
+        $this->assertSame('01', $payload['payment']['payments'][0]['paymentMethodCode'] ?? null);
+        $this->assertSame('115.00', $payload['payment']['payments'][0]['total'] ?? null);
         $this->assertSame('autorizado', $this->invoiceRepository->statusUpdates[1]['status']);
     }
 
@@ -179,7 +182,7 @@ final class InvoiceServiceSendRetryFlowTest extends TestCase
         $this->invoiceRepository->storedRequestData = [
             'documentInfo' => ['sequential' => '000000888', 'accessKey' => 'AK-FULL'],
             'customer' => ['customerName' => 'Cliente Full'],
-            'payment' => ['totalAmount' => '230.00'],
+            'payment' => ['totalAmount' => '230.00', 'paymentMethodCode' => '20', 'totalPayment' => '230.00'],
             'details' => [['productCode' => 'SKU-PERSIST', 'productName' => 'Persisted Product']],
             'additionalInfo' => [['name' => 'email', 'value' => 'full@example.com']],
             'totalsWithTax' => [['taxCode' => '2', 'percentageCode' => '2', 'taxableBase' => '200.00', 'taxValue' => '30.00']],
@@ -194,6 +197,8 @@ final class InvoiceServiceSendRetryFlowTest extends TestCase
         $this->assertSame('000000888', $payload['invoice']['documentInfo']['sequential'] ?? null);
         $this->assertSame('Cliente Full', $payload['invoice']['customer']['customerName'] ?? null);
         $this->assertSame('SKU-PERSIST', $payload['invoice']['details'][0]['productCode'] ?? null);
+        $this->assertSame('20', $payload['invoice']['payment']['payments'][0]['paymentMethodCode'] ?? null);
+        $this->assertSame('230.00', $payload['invoice']['payment']['payments'][0]['total'] ?? null);
     }
 
     public function testNoDebePersistirErroresDetalladosCuandoApiRespondeRfc7807(): void

@@ -290,15 +290,24 @@ final class InvoiceService
     {
         $business = $this->businessRepository->read();
         $paymentMethodCode = trim((string) ($business?->paymentMethodCode ?? ''));
+        $resolvedPaymentMethodCode = $paymentMethodCode !== '' ? $paymentMethodCode : (string) $order->get_payment_method();
+        $totalAmount = wc_format_decimal((float) $order->get_total(), 2);
 
         return [
             'totalWithoutTaxes' => wc_format_decimal((float) $order->get_subtotal(), 2),
             'totalDiscount' => wc_format_decimal((float) $order->get_discount_total(), 2),
             'gratuity' => wc_format_decimal(0, 2),
-            'totalAmount' => wc_format_decimal((float) $order->get_total(), 2),
+            'totalAmount' => $totalAmount,
             'currency' => (string) $order->get_currency(),
-            'paymentMethodCode' => $paymentMethodCode !== '' ? $paymentMethodCode : (string) $order->get_payment_method(),
-            'totalPayment' => wc_format_decimal((float) $order->get_total(), 2),
+            // Legacy keys are kept to avoid breaking current storage mapping.
+            'paymentMethodCode' => $resolvedPaymentMethodCode,
+            'totalPayment' => $totalAmount,
+            'payments' => [
+                [
+                    'paymentMethodCode' => $resolvedPaymentMethodCode,
+                    'total' => $totalAmount,
+                ],
+            ],
         ];
     }
 
@@ -610,10 +619,38 @@ final class InvoiceService
         return [
             'documentInfo' => $storedRequest['documentInfo'],
             'customer' => $storedRequest['customer'],
-            'payment' => $storedRequest['payment'],
+            'payment' => $this->normalizePaymentForApi($storedRequest['payment']),
             'details' => $resolvedDetails,
             'additionalInfo' => $storedRequest['additionalInfo'],
             'totalsWithTax' => $totalsWithTaxOverride ?? $storedRequest['totalsWithTax'],
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $payment
+     * @return array<string, mixed>
+     */
+    private function normalizePaymentForApi(array $payment): array
+    {
+        $totalAmount = (string) ($payment['totalAmount'] ?? '0.00');
+        $payments = $payment['payments'] ?? null;
+
+        if (!is_array($payments) || $payments === []) {
+            $payments = [
+                [
+                    'paymentMethodCode' => (string) ($payment['paymentMethodCode'] ?? ''),
+                    'total' => (string) ($payment['totalPayment'] ?? $totalAmount),
+                ],
+            ];
+        }
+
+        return [
+            'totalWithoutTaxes' => (string) ($payment['totalWithoutTaxes'] ?? '0.00'),
+            'totalDiscount' => (string) ($payment['totalDiscount'] ?? '0.00'),
+            'gratuity' => (string) ($payment['gratuity'] ?? '0.00'),
+            'totalAmount' => $totalAmount,
+            'currency' => (string) ($payment['currency'] ?? ''),
+            'payments' => $payments,
         ];
     }
 
